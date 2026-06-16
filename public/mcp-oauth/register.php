@@ -51,20 +51,26 @@ if (!is_array($redirectUris) || count($redirectUris) === 0) {
 	mcp_oauth_send_error(400, 'invalid_client_metadata', 'redirect_uris is required and must be a non-empty array');
 }
 
-// redirect_uri のバリデーション（HTTPSまたはlocalhost HTTP）
+// redirect_uri のバリデーション（HTTPS必須。loopbackのみHTTP許可。fragment/userinfo禁止）
 foreach ($redirectUris as $uri) {
 	if (!is_string($uri) || $uri === '') {
 		mcp_oauth_send_error(400, 'invalid_redirect_uri', 'Each redirect_uri must be a non-empty string');
 	}
 	$parsed = parse_url($uri);
-	$scheme = $parsed['scheme'] ?? '';
-	$host = $parsed['host'] ?? '';
-	// HTTPS必須、ただしlocalhost/127.0.0.1はHTTP許可（開発用）
-	if ($scheme !== 'https') {
-		if ($scheme !== 'http' || !in_array($host, ['localhost', '127.0.0.1'], true)) {
-			// ただし非標準スキーム（カスタムプロトコル）は許可
-			// claude.aiは https コールバックを使うはずだが、念のため緩和
-		}
+	if ($parsed === false || empty($parsed['host'])) {
+		mcp_oauth_send_error(400, 'invalid_redirect_uri', 'Malformed redirect_uri (must be an absolute http(s) URL with a host)');
+	}
+	if (isset($parsed['fragment'])) {
+		mcp_oauth_send_error(400, 'invalid_redirect_uri', 'redirect_uri must not contain a fragment');
+	}
+	if (isset($parsed['user']) || isset($parsed['pass'])) {
+		mcp_oauth_send_error(400, 'invalid_redirect_uri', 'redirect_uri must not contain userinfo');
+	}
+	$scheme = strtolower($parsed['scheme'] ?? '');
+	$host = strtolower($parsed['host'] ?? '');
+	$isLoopbackHttp = ($scheme === 'http' && in_array($host, ['localhost', '127.0.0.1', '[::1]', '::1'], true));
+	if ($scheme !== 'https' && !$isLoopbackHttp) {
+		mcp_oauth_send_error(400, 'invalid_redirect_uri', 'redirect_uri must use https (http is allowed only for loopback)');
 	}
 }
 

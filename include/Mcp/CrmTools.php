@@ -317,9 +317,13 @@ class Mcp_CrmTools
                 throw new \InvalidArgumentException("Invalid operator: {$op}");
             }
 
-            // Escape single quotes in value for VTQL
-            $escapedValue = str_replace("'", "\\'", $value);
-            $whereParts[] = "{$field} {$op} '{$escapedValue}'";
+            // VTQL値エスケープ: VTQLのリテラルはシングルクオート二重化('')が正(バックスラッシュは
+            // 通常データ扱い)。末尾バックスラッシュはリテラル未終端→下流SQL破壊の恐れがあるため除去。
+            // 制御文字も除去する。
+            $safeValue = preg_replace('/[\x00-\x1f]/', '', (string) $value);
+            $safeValue = str_replace('\\', '', $safeValue);
+            $safeValue = str_replace("'", "''", $safeValue);
+            $whereParts[] = "{$field} {$op} '{$safeValue}'";
         }
 
         $query = "SELECT {$selectFields} FROM {$module}";

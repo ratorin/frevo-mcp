@@ -29,6 +29,8 @@ vimport('includes.runtime.EntryPoint');
 
 require_once 'include/Mcp/OAuthHelper.php';
 require_once 'include/Mcp/OAuthStorage.php';
+require_once 'include/Mcp/RateLimiter.php';
+require_once 'include/Mcp/AuditLogger.php';
 require_once 'modules/Users/Users.php';
 
 // エラー表示抑制
@@ -135,6 +137,19 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 		$username = trim($_POST['username'] ?? '');
 		$password = $_POST['password'] ?? '';
 
+		// ブルートフォース対策: IP単位のレート制限(60秒で8回まで)＋失敗監査ログ
+		global $root_directory;
+		$mcpBaseDir = !empty($root_directory) ? rtrim($root_directory, '/\\') : dirname(__DIR__, 2);
+		$loginIp = $_SERVER['REMOTE_ADDR'] ?? '0.0.0.0';
+		$loginLimiter = new Mcp_RateLimiter($mcpBaseDir . '/cache', 60, 8);
+		$loginAudit = new Mcp_AuditLogger($mcpBaseDir . '/logs');
+		if (!$loginLimiter->check('oauth_login:' . $loginIp)) {
+			$loginAudit->logAuth($loginIp, false, 'oauth_login_rate_limited');
+			$_SESSION['mcp_oauth_csrf'] = bin2hex(random_bytes(32));
+			renderLoginForm('ログイン試行が多すぎます。しばらく待ってから再度お試しください。', $_SESSION['mcp_oauth_csrf'], $oauthParams['client_name']);
+			exit;
+		}
+
 		if ($username === '' || $password === '') {
 			$_SESSION['mcp_oauth_csrf'] = bin2hex(random_bytes(32));
 			renderLoginForm('ユーザー名とパスワードを入力してください。', $_SESSION['mcp_oauth_csrf'], $oauthParams['client_name']);
@@ -147,6 +162,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 		$loginOk = $userObj->doLogin($password);
 
 		if (!$loginOk) {
+			$loginAudit->logAuth($loginIp, false, 'oauth_login_failed');
 			$_SESSION['mcp_oauth_csrf'] = bin2hex(random_bytes(32));
 			renderLoginForm('ユーザー名またはパスワードが正しくありません。', $_SESSION['mcp_oauth_csrf'], $oauthParams['client_name']);
 			exit;

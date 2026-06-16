@@ -47,6 +47,9 @@ languages/{ja_jp,en_us}/Settings/MCPTokens.php
    - **標準環境**（docroot の `/.well-known/` が使える）: issuer は空（自ドメイン）。docroot の `.htaccess` で
      `/.well-known/oauth-authorization-server` → `mcp-oauth/well-known-server.php`、
      `/.well-known/oauth-protected-resource` → `mcp-oauth/well-known-resource.php` にルーティング。
+     > ⚠️ **デプロイ前に必ず疎通確認**: `curl https://{自ドメイン}/.well-known/oauth-authorization-server` が
+     > **200 で JSON を返す**ことを確認してください。403/404 になる環境（次項の共有ホスティング等）で issuer を空のまま運用すると、
+     > クライアントが認可サーバーを発見できず OAuth 接続が開始できません。その場合は下記の別ドメイン方式に切り替えます。
    - **`/.well-known/` が使えない環境**（例: 一部の共有ホスティングのサブドメインはサーバー設定で 403）:
      `.well-known` が使える**別ドメイン**を `issuer` に設定し、そのドメインの
      `/.well-known/oauth-authorization-server` に metadata を配置（`well-known-server.php` の出力 JSON を静的ファイルで置く）。

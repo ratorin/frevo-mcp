@@ -93,6 +93,12 @@ class Mcp_McpServer
             }
         }
 
+        // 認証済みユーザーが F-revo 上で有効(Active/未削除)か確認。
+        // 無効化・削除されたユーザーのトークン(OAuth/固定とも)は拒否する。
+        if ($userId > 0 && !$this->isActiveUser($userId)) {
+            $userId = 0;
+        }
+
         if ($userId === 0) {
             $reason = ($bearerToken === '') ? 'no_token' : 'invalid_token';
             $this->audit->logAuth($ip, false, $reason);
@@ -341,9 +347,28 @@ class Mcp_McpServer
         echo json_encode(['error' => $message]);
     }
 
+    /**
+     * 指定ユーザーが F-revo 上で有効(status=Active かつ deleted=0)か。
+     * 無効化済みユーザーの古いトークンを失効させるために使う。
+     */
+    private function isActiveUser(int $userId): bool
+    {
+        try {
+            $db = PearDatabase::getInstance();
+            $r = $db->pquery("SELECT 1 FROM vtiger_users WHERE id = ? AND status = 'Active' AND deleted = 0", [$userId]);
+            return $r && $db->num_rows($r) > 0;
+        } catch (\Throwable $e) {
+            return false;
+        }
+    }
+
     private function getClientIp(): string
     {
-        if (!empty($_SERVER['HTTP_X_FORWARDED_FOR'])) {
+        // X-Forwarded-For は信頼できるプロキシ前段がある場合のみ有効。共有ホスティングでは
+        // クライアントが自由に偽装でき、レート制限のすり抜け・監査ログ汚染に悪用されるため
+        // 既定では REMOTE_ADDR(=接続元)のみを使う。
+        // 信頼プロキシ配下で運用する場合のみ MCP_TRUST_XFF を真にして XFF 先頭を採用する。
+        if (!empty($_SERVER['HTTP_X_FORWARDED_FOR']) && getenv('MCP_TRUST_XFF')) {
             return trim(explode(',', $_SERVER['HTTP_X_FORWARDED_FOR'])[0]);
         }
         return $_SERVER['REMOTE_ADDR'] ?? '127.0.0.1';

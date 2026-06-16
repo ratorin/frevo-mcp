@@ -104,8 +104,12 @@ class Mcp_OAuthStorage
 		}
 		$row = $db->fetchByAssoc($result);
 
-		// 1回使い捨て: 即座に削除（二重使用防止）
-		$db->pquery('DELETE FROM vtiger_mcp_oauth_code WHERE code_hash = ?', [$codeHash]);
+		// 1回使い捨て: DELETE の影響行数で「自分が消した」ことを保証する(TOCTOU/二重消費緩和)。
+		// 同一コードの同時リクエストでは片方のDELETEのみ affected=1 となり、もう片方は null を返す。
+		$del = $db->pquery('DELETE FROM vtiger_mcp_oauth_code WHERE code_hash = ?', [$codeHash]);
+		if (!$del || (int) $db->getAffectedRowCount($del) < 1) {
+			return null;
+		}
 
 		return $row;
 	}
@@ -167,8 +171,11 @@ class Mcp_OAuthStorage
 	public static function getTokenByRefreshHash(string $refreshTokenHash): ?array
 	{
 		$db = PearDatabase::getInstance();
+		// refresh_token の絶対有効期限: 初回発行(created_at)から30日。
+		// rotateToken は created_at を更新しないため、リフレッシュを繰り返しても
+		// 初回認可から30日でセッションは失効し、再認可が必要になる(漏洩トークンの恒久利用を防止)。
 		$result = $db->pquery(
-			'SELECT * FROM vtiger_mcp_oauth_token WHERE refresh_token_hash = ?',
+			'SELECT * FROM vtiger_mcp_oauth_token WHERE refresh_token_hash = ? AND created_at > DATE_SUB(NOW(), INTERVAL 30 DAY)',
 			[$refreshTokenHash]
 		);
 		if (!$result || $db->num_rows($result) === 0) {

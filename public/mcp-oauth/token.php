@@ -168,9 +168,18 @@ if ($grantType === 'refresh_token') {
 		mcp_oauth_send_error(400, 'invalid_grant', 'Invalid refresh_token');
 	}
 
-	// client_id 一致検証（送信された場合）
-	if ($clientId !== '' && $clientId !== $tokenRow['client_id']) {
+	// クライアント認証: confidential クライアント(client_secret_hash 設定済み)は
+	// refresh_token グラントでも client_secret を必須検証する(OAuth 2.1: 全グラントで認証必須)。
+	$tokenClientId = $tokenRow['client_id'];
+	if ($clientId !== '' && $clientId !== $tokenClientId) {
 		mcp_oauth_send_error(400, 'invalid_grant', 'client_id mismatch');
+	}
+	$client = Mcp_OAuthStorage::getClient($tokenClientId);
+	if ($client !== null && !empty($client['client_secret_hash'])) {
+		$clientSecret = $body['client_secret'] ?? '';
+		if ($clientSecret === '' || !hash_equals($client['client_secret_hash'], hash('sha256', $clientSecret))) {
+			mcp_oauth_send_error(401, 'invalid_client', 'Invalid or missing client_secret');
+		}
 	}
 
 	// 新トークンペア生成（ローテーション）

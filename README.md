@@ -1,6 +1,13 @@
 # F-revo CRM MCP サーバー
 
-F-revoCRM（vtiger 7 ベース）を **Model Context Protocol (MCP)** 経由で AIアシスタント（Claude など）から操作するためのモジュールです。
+[![License: VPL 1.2](https://img.shields.io/badge/License-Vtiger%20Public%20License%201.2-blue.svg)](LICENSE.txt)
+![PHP](https://img.shields.io/badge/PHP-8.x-777bb4.svg)
+![MCP](https://img.shields.io/badge/MCP-2025--06--18-111111.svg)
+
+F-revoCRM（vtiger 7 ベース）を **Model Context Protocol (MCP)** 経由で AIアシスタント（Claude など）から操作するためのオープンソースモジュールです。
+Claude から自然言語で「顧客を検索」「商談を登録」といった操作ができ、**認証ユーザーの権限（role / profile / sharing）の範囲内**で安全に動作します。
+
+> 例:「サンプル商事の最近の商談を一覧して」「○○様に電話メモを追加して」── を Claude が CRM 操作に変換して実行します。
 
 ## 機能
 
@@ -29,6 +36,13 @@ modules/Settings/MCPTokens/  … トークン管理画面（Settings 拡張）
 layouts/v7/modules/Settings/MCPTokens/
 languages/{ja_jp,en_us}/Settings/MCPTokens.php
 ```
+
+## ダウンロード
+
+- **リリース版（推奨）**: [Releases](../../releases) から `frevo-mcp-<version>.zip` をダウンロード。
+- **最新版**: 本リポジトリを `git clone`、または「Code > Download ZIP」。
+
+zip を展開し、下記の手順で F-revo のルートに配置します。
 
 ## インストール
 
@@ -65,6 +79,15 @@ languages/{ja_jp,en_us}/Settings/MCPTokens.php
 - **Claude Desktop**: `claude_desktop_config.json` に `mcp-remote` で同上（Authorization ヘッダ）。
 - **claude.ai（Web）**: カスタムコネクタに `https://<MCP>/mcp.php` を追加 → F-revo ログインで認可（OAuth）。
 
+## スクリーンショット
+
+> 画像は撮影後に `docs/images/` へ配置し、下のコメントを外すと表示されます（撮影ガイド: [docs/images/README.md](docs/images/README.md)）。
+
+<!-- ![MCPトークン管理画面](docs/images/01-token-management.png) -->
+<!-- ![OAuth 認可画面](docs/images/02-oauth-consent.png) -->
+<!-- ![Claude のコネクタ設定](docs/images/03-claude-connector.png) -->
+<!-- ![Claude からの CRM 操作デモ](docs/images/04-demo-conversation.png) -->
+
 ## セキュリティ
 
 - トークンは DB に **SHA-256 ハッシュ保存**、平文は発行時のみ表示。
@@ -77,3 +100,10 @@ languages/{ja_jp,en_us}/Settings/MCPTokens.php
 
 - vtiger の PearDatabase は読み出し時に値を HTML エンコードするため、JSON カラム（redirect_uris 等）は `html_entity_decode` してからパースしています。
 - F-revo ブートで warning が出力されると `header()` が効かなくなるため、OAuth エンドポイントは出力バッファリング（`ob_start`）でリダイレクトを保護しています。
+
+## ライセンス
+
+本モジュールは **Vtiger Public License 1.2**（Mozilla Public License 1.1 ベース）で配布します（[LICENSE.txt](LICENSE.txt)）。
+F-revoCRM / vtiger 本体と同一ライセンスに準拠しています。再配布・改変する際は VPL 1.2 の条項（Exhibit A のソース表記等）に従ってください。
+
+> 本モジュールのコードは独自実装ですが、F-revoCRM/vtiger の API（`vtws_*`・PearDatabase 等）を利用する拡張のため、本体と同一ライセンスを採用しています。

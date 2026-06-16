@@ -1,0 +1,26 @@
+# 環境固有の実設定（issuer等）— 配布しない。サンプルから各自作成すること
+include/Mcp/mcp_oauth_config.php
+
+# ログ
+logs/
+*.log
+
+# 機密（トークン・鍵）
+*.key
+*token*.txt
+mcp_token.txt
+
+# テスト/一時（万一混入しても除外）
+mcp_test*.php
+mcp_setup.php
+mcp_prod_setup.php
+diag_*.php
+check_*.php
+rtest.php
+.trash/
+
+# OS/エディタ
+.DS_Store
+Thumbs.db
+*.bak
+*.bak_*

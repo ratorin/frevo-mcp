@@ -283,6 +283,8 @@ class Mcp_CrmTools
 
         // Validate field names against describe (whitelist)
         $validFields = $this->getValidFieldNames($module);
+        // ID 系項目（id / 参照 / 担当者）の型マップ。値の形式検証に使う
+        $idFieldTypes = $this->getIdFieldTypes($module);
 
         // Build SELECT clause
         $selectFields = '*';
@@ -315,6 +317,13 @@ class Mcp_CrmTools
             }
             if (!in_array($op, $allowedOps, true)) {
                 throw new \InvalidArgumentException("Invalid operator: {$op}");
+            }
+
+            // ID 系項目は本体の VTQL パーサがクオートを外して "x" 以降を SQL に直接埋め込むため、
+            // エスケープでは防げない。値を「数値」または「数値x数値」に限定する（SQLインジェクション対策）。
+            if (isset($idFieldTypes[$field])) {
+                $whereParts[] = "{$field} {$op} '" . $this->normalizeIdSearchValue($module, $field, $idFieldTypes[$field], $value) . "'";
+                continue;
             }
 
             // VTQL値エスケープ: VTQLのリテラルはシングルクオート二重化('')が正(バックスラッシュは
@@ -540,6 +549,58 @@ class Mcp_CrmTools
             }
         }
         return $names;
+    }
+
+    /**
+     * 検索条件で ID 形式の値しか受け付けない項目（id / reference / owner）の型を返す。
+     *
+     * @return array<string, array> 項目名 => ['type' => 'id'|'reference'|'owner', 'refersTo' => string[]]
+     */
+    private function getIdFieldTypes(string $module): array
+    {
+        $types = ['id' => ['type' => 'id', 'refersTo' => []]];
+        $desc = vtws_describe($module, $this->user);
+        if (isset($desc['fields']) && is_array($desc['fields'])) {
+            foreach ($desc['fields'] as $f) {
+                $tName = $f['type']['name'] ?? '';
+                if ($tName === 'reference' || $tName === 'owner') {
+                    $types[$f['name']] = [
+                        'type'     => $tName,
+                        'refersTo' => $f['type']['refersTo'] ?? [],
+                    ];
+                }
+            }
+        }
+        return $types;
+    }
+
+    /**
+     * ID 系項目の検索値を検証し、Webservice ID（"数値x数値"）に正規化する。
+     * 数値だけが渡された場合は crmid とみなして変換する。それ以外の形式は拒否する。
+     */
+    private function normalizeIdSearchValue(string $module, string $field, array $meta, $value): string
+    {
+        $value = trim((string) $value);
+        if (preg_match('/^[0-9]+x[0-9]+$/D', $value)) {
+            return $value;
+        }
+        if (!preg_match('/^[0-9]+$/D', $value)) {
+            throw new \InvalidArgumentException(
+                "Invalid value for {$field}: ID fields accept only a numeric crmid (e.g. 123) or a webservice ID (e.g. 11x123)."
+            );
+        }
+        $crmid = (int) $value;
+        if ($meta['type'] === 'id') {
+            return $this->toWebserviceId($module, $crmid);
+        }
+        if ($meta['type'] === 'owner') {
+            return vtws_getWebserviceEntityId('Users', $crmid);
+        }
+        $refModules = $meta['refersTo'];
+        if (empty($refModules)) {
+            throw new \InvalidArgumentException("Invalid value for {$field}: specify a webservice ID (e.g. 11x123).");
+        }
+        return vtws_getWebserviceEntityId($refModules[0], $crmid);
     }
 
     /**

@@ -157,12 +157,27 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 		}
 
 		// F-revo Users 認証（doLogin: PHASH/crypt_type自動判別）
+		// 本体ログイン(modules/Users/actions/Login.php)と同じく、ロック・失敗回数・ログイン履歴・
+		// 多要素認証を必ず通す。doLogin() だけで通すと MFA やアカウントロックを迂回できてしまう。
 		$userObj = new Users();
 		$userObj->column_fields['user_name'] = $username;
+		$userRecord = mcp_oauth_get_user_record((int) $userObj->retrieve_user_id($username));
+
+		// ロック中のユーザーはパスワード検証の前に拒否する
+		if ($userRecord !== null && mcp_oauth_is_user_locked($userRecord)) {
+			$loginAudit->logAuth($loginIp, false, 'oauth_login_user_locked');
+			mcp_oauth_save_login_history($username, false);
+			$_SESSION['mcp_oauth_csrf'] = bin2hex(random_bytes(32));
+			// ユーザー名の存在を応答差で漏らさないため、通常の失敗と同じ文言にする（理由は監査ログのみ）
+			renderLoginForm('ユーザー名またはパスワードが正しくありません。', $_SESSION['mcp_oauth_csrf'], $oauthParams['client_name']);
+			exit;
+		}
+
 		$loginOk = $userObj->doLogin($password);
 
 		if (!$loginOk) {
 			$loginAudit->logAuth($loginIp, false, 'oauth_login_failed');
+			mcp_oauth_record_login_failure($username, $userRecord);
 			$_SESSION['mcp_oauth_csrf'] = bin2hex(random_bytes(32));
 			renderLoginForm('ユーザー名またはパスワードが正しくありません。', $_SESSION['mcp_oauth_csrf'], $oauthParams['client_name']);
 			exit;
@@ -175,6 +190,28 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 			renderLoginForm('ユーザーが見つかりません（削除済みの可能性があります）。', $_SESSION['mcp_oauth_csrf'], $oauthParams['client_name']);
 			exit;
 		}
+
+		// ロック・MFA を判定できないときは安全側に倒して拒否する
+		if ($userRecord === null || (int) $userRecord->getId() !== (int) $userId) {
+			$loginAudit->logAuth($loginIp, false, 'oauth_login_record_unavailable');
+			$_SESSION['mcp_oauth_csrf'] = bin2hex(random_bytes(32));
+			renderLoginForm('ログイン処理に失敗しました。しばらくしてから再度お試しください。', $_SESSION['mcp_oauth_csrf'], $oauthParams['client_name']);
+			exit;
+		}
+
+		// 多要素認証が必要なユーザーは、パスワードだけでは認可しない
+		if (mcp_oauth_requires_mfa($userRecord)) {
+			$loginAudit->logAuth($loginIp, false, 'oauth_login_mfa_required');
+			$_SESSION['mcp_oauth_csrf'] = bin2hex(random_bytes(32));
+			renderLoginForm('このユーザーは多要素認証が必要なため、この画面からは接続できません。固定トークン（設定 > MCPトークン管理）での接続をご利用ください。', $_SESSION['mcp_oauth_csrf'], $oauthParams['client_name']);
+			exit;
+		}
+
+		mcp_oauth_record_login_success($username, $userRecord);
+		$loginAudit->logAuth($loginIp, true, 'oauth_login_ok');
+
+		// セッション固定攻撃対策（本体ログインと同様）
+		session_regenerate_id(true);
 
 		// セッションにユーザー情報保存
 		$_SESSION['mcp_oauth_userid']   = (int) $userId;
@@ -269,6 +306,127 @@ exit;
 // ================================================================
 //  ヘルパー関数
 // ================================================================
+
+// ================================================================
+//  本体ログインと揃えるためのヘルパー（F-revo のバージョン差はメソッド有無で吸収）
+// ================================================================
+
+/**
+ * ユーザーレコードモデルを取得する。存在しなければ null。
+ */
+function mcp_oauth_get_user_record(int $userId)
+{
+	if ($userId <= 0) {
+		return null;
+	}
+	try {
+		return Users_Record_Model::getInstanceById($userId, 'Users');
+	} catch (\Throwable $e) {
+		error_log('[MCP OAuth Authorize] user load error: ' . $e->getMessage());
+		return null;
+	}
+}
+
+/**
+ * ロック中かどうか（本体の isLocked() を利用。無い版ではロック機能なしとみなす）。
+ */
+function mcp_oauth_is_user_locked($userRecord): bool
+{
+	try {
+		return method_exists($userRecord, 'isLocked') && $userRecord->isLocked();
+	} catch (\Throwable $e) {
+		error_log('[MCP OAuth Authorize] lock check error: ' . $e->getMessage());
+		return true; // 判定できないときはロック中とみなす
+	}
+}
+
+/**
+ * 多要素認証が必要か。MFA 登録済み、または FORCE_MULTI_FACTOR_AUTH=true なら必要とみなす。
+ * OAuth 画面は MFA 入力に対応していないため、該当ユーザーはここで止める（安全側）。
+ */
+function mcp_oauth_requires_mfa($userRecord): bool
+{
+	if ($userRecord === null) {
+		return true; // 判定できないときは必要とみなす（呼び出し側でも null は拒否済み）
+	}
+	// MFA 機能の無い古い版は対象外
+	if (!method_exists($userRecord, 'getUserCredential')) {
+		return false;
+	}
+	try {
+		if (!empty($userRecord->getUserCredential())) {
+			return true;
+		}
+		// MFA 対応版なのに強制設定を読めない場合は安全側に倒す
+		if (!class_exists('Settings_Parameters_Record_Model')
+			|| !method_exists('Settings_Parameters_Record_Model', 'getParameterValue')) {
+			return true;
+		}
+		return Settings_Parameters_Record_Model::getParameterValue('FORCE_MULTI_FACTOR_AUTH', 'false') === 'true';
+	} catch (\Throwable $e) {
+		error_log('[MCP OAuth Authorize] MFA check error: ' . $e->getMessage());
+		return true;
+	}
+}
+
+/**
+ * 本体のログイン履歴（vtiger_loginhistory）に記録する。
+ */
+function mcp_oauth_save_login_history(string $username, bool $success): void
+{
+	try {
+		$moduleModel = Users_Module_Model::getInstance('Users');
+		if ($success) {
+			$moduleModel->saveLoginHistory($username);
+		} else {
+			$moduleModel->saveLoginErrorHistory($username);
+		}
+	} catch (\Throwable $e) {
+		error_log('[MCP OAuth Authorize] login history error: ' . $e->getMessage());
+	}
+}
+
+/**
+ * ログイン失敗時: 履歴記録＋（本体がパスワード失敗を数える版のみ）失敗回数カウントと上限到達でロック。
+ * 古い版の本体はパスワード失敗を数えない（signature_count は MFA 失敗用）。OAuth 画面だけが数えると
+ * 第三者が任意ユーザーをロックできる入口になるため、古い版では履歴記録のみにして本体と揃える。
+ */
+function mcp_oauth_record_login_failure(string $username, $userRecord): void
+{
+	mcp_oauth_save_login_history($username, false);
+	if ($userRecord === null) {
+		return;
+	}
+	try {
+		if (method_exists($userRecord, 'countUpLoginAttempt')) {
+			$userRecord->countUpLoginAttempt();
+			if (method_exists($userRecord, 'isLoginAttemptLocked') && $userRecord->isLoginAttemptLocked()
+				&& method_exists($userRecord, 'setLockTime')) {
+				$userRecord->setLockTime();
+			}
+		}
+	} catch (\Throwable $e) {
+		error_log('[MCP OAuth Authorize] login attempt count error: ' . $e->getMessage());
+	}
+}
+
+/**
+ * ログイン成功時: 履歴記録＋失敗回数リセット。
+ */
+function mcp_oauth_record_login_success(string $username, $userRecord): void
+{
+	mcp_oauth_save_login_history($username, true);
+	if ($userRecord === null) {
+		return;
+	}
+	try {
+		if (method_exists($userRecord, 'resetLoginAttempt')) {
+			$userRecord->resetLoginAttempt();
+		}
+	} catch (\Throwable $e) {
+		error_log('[MCP OAuth Authorize] login attempt reset error: ' . $e->getMessage());
+	}
+}
 
 /**
  * OAuthセッション変数をクリーンアップ

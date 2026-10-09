@@ -101,6 +101,14 @@ zip を展開し、下記の手順で F-revo のルートに配置します。
 - vtiger の PearDatabase は読み出し時に値を HTML エンコードするため、JSON カラム（redirect_uris 等）は `html_entity_decode` してからパースしています。
 - F-revo ブートで warning が出力されると `header()` が効かなくなるため、OAuth エンドポイントは出力バッファリング（`ob_start`）でリダイレクトを保護しています。
 
+## 更新履歴
+
+- **v1.0.1（2026-10-10・セキュリティ修正）** — 導入済みの方は更新してください。
+  - `crm_search` で ID・参照・担当者項目の検索値が SQL に直接入る問題を修正（値を ID 形式に限定）。
+  - OAuth 認可画面のログインが、多要素認証・アカウントロック・ログイン履歴を通っていなかった問題を修正。多要素認証を登録したユーザーは OAuth では接続できず、固定トークンを使います。
+  - 差し替え対象は `include/Mcp/CrmTools.php` と `public/mcp-oauth/authorize.php` の2ファイルのみ（DB 変更なし）。
+- **v1.0.0（2026-06-16）** — 初版。
+
 ## ライセンス
 
 本モジュールは **Vtiger Public License 1.2**（Mozilla Public License 1.1 ベース）で配布します（[LICENSE.txt](LICENSE.txt)）。

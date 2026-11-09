@@ -33,9 +33,13 @@ include/Mcp/                 … MCP / OAuth コアクラス
 public/mcp.php               … MCP エンドポイント（JSON-RPC 2.0）
 public/mcp-oauth/            … OAuth 2.1 エンドポイント群（authorize/token/register/well-known*）
 modules/Settings/MCPTokens/  … トークン管理画面（Settings 拡張）
-layouts/v7/modules/Settings/MCPTokens/
+layouts/v7/modules/Settings/MCPTokens/ListViewContents.tpl        … 一覧テンプレート（Smarty・サーバ側で読む）
+public/layouts/v7/modules/Settings/MCPTokens/resources/List.js    … 画面JS（ブラウザ配信＝public 配下が必須）
 languages/{ja_jp,en_us}/Settings/MCPTokens.php
 ```
+
+> ⚠️ **`public/` が docroot の環境（vtiger 7 標準）では、JS/CSS などブラウザ配信される資産は `public/layouts/...` に置く必要があります**（`.tpl` はサーバ側Smartyが読むのでルートの `layouts/...`）。
+> ルートの `layouts/.../resources/` にしか置かないと、ブラウザからは `https://<host>/layouts/.../List.js` が **404** になり、管理画面のボタンが無反応になります。本モジュールは正規の `public/layouts/...` に同梱済みです。
 
 ## ダウンロード
 
